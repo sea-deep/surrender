@@ -70,13 +70,23 @@ def test_mcp_defaults_match_cli():
     assert mcp_sig.parameters["paint_mode"].default == cli_sig.parameters["paint_mode"].default
 
 
+def _extract_tool_json(res):
+    if hasattr(res, "content"):
+        return json.loads(res.content[0].text)
+    if isinstance(res, tuple):
+        res = res[0]
+    if isinstance(res, list):
+        return json.loads(res[0].text)
+    raise AssertionError(f"Unexpected MCP call_tool result: {type(res)!r}")
+
+
 def test_mcp_status_and_asset_tools(tmp_path):
     import trimesh
 
     from image_to_3dlab.mcp_server import mcp
 
     res = asyncio.run(mcp.call_tool("status", {}))
-    data = json.loads(res.content[0].text)
+    data = _extract_tool_json(res)
     assert data["status"] == "ok"
     assert data["pipeline"] == "3dAI"
     assert data["device"] in {"mps", "cuda", "cpu"}
@@ -85,13 +95,13 @@ def test_mcp_status_and_asset_tools(tmp_path):
     trimesh.creation.box(extents=[1.0, 2.0, 1.0]).export(str(glb))
 
     norm_res = asyncio.run(mcp.call_tool("normalize", {"input_path": str(glb), "target_height": 1.8}))
-    norm_data = json.loads(norm_res.content[0].text)
+    norm_data = _extract_tool_json(norm_res)
     assert abs(norm_data["bounds"][1][1] - 1.8) < 1e-4
 
     list_res = asyncio.run(mcp.call_tool("list_assets", {"output_dir": str(tmp_path)}))
-    list_data = json.loads(list_res.content[0].text)
+    list_data = _extract_tool_json(list_res)
     assert list_data["count"] == 1
 
     info_res = asyncio.run(mcp.call_tool("model_info", {"glb_path": str(glb)}))
-    info_data = json.loads(info_res.content[0].text)
+    info_data = _extract_tool_json(info_res)
     assert info_data["triangles"] == 12

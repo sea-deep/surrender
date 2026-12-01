@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv and Python 3.14
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install CI dependencies
+        run: |
+          uv venv --clear .venv --python 3.14
+          uv pip install --python .venv/bin/python \
+            ruff pytest pillow numpy scipy trimesh mcp \
+            --extra-index-url https://download.pytorch.org/whl/cpu \
+            torch
+
+      - name: Lint with ruff
+        run: .venv/bin/ruff check scripts/ image_to_3dlab/ tests/
+
+      - name: Run unit tests
+        run: .venv/bin/pytest -q tests/test_pipeline.py

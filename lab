@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# 3dAI lab — local multi-view 3D asset generator
+# Usage:
+#   ./lab generate --front front.png [--left left.png] [--back back.png] [--right right.png] --output out.glb
+#   ./lab normalize <in.glb> [--target-height 1.8]
+#   ./lab view [model.glb]
+#   ./lab blender <model.glb>
+#   ./lab mcp
+#   ./lab help
+
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")" && pwd)"
+PYTHON="$REPO/.venv-hunyuan/bin/python"
+
+if [ ! -f "$PYTHON" ]; then
+  echo "ERROR: .venv-hunyuan not found at $PYTHON" >&2
+  exit 1
+fi
+
+CMD="${1:-help}"
+shift 2>/dev/null || true
+
+case "$CMD" in
+  mcp)
+    exec "$PYTHON" "$REPO/image_to_3dlab/mcp_server.py" "$@"
+    ;;
+  generate)
+    exec "$PYTHON" "$REPO/scripts/hunyuan_mv_generate.py" "$@"
+    ;;
+  normalize)
+    exec "$PYTHON" "$REPO/scripts/normalize_glb.py" "$@"
+    ;;
+  view)
+    MODEL="${1:-output/frog_knight/frog_knight.glb}"
+    REL="/${MODEL#"$REPO"/}"
+    echo "Serving 3dAI Three.js viewer at http://127.0.0.1:8765/viewer/index.html?model=$REL"
+    (sleep 1 && open "http://127.0.0.1:8765/viewer/index.html?model=$REL") &
+    cd "$REPO" && exec "$PYTHON" -m http.server 8765 --bind 127.0.0.1
+    ;;
+  blender)
+    MODEL="${1:?Usage: ./lab blender <model.glb>}"
+    ABS_MODEL="$(cd "$(dirname "$MODEL")" && pwd)/$(basename "$MODEL")"
+    exec blender --python-expr "
+import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath='$ABS_MODEL')
+for img in bpy.data.images:
+    if img.packed_file or img.filepath:
+        try: img.reload()
+        except Exception: pass
+for area in bpy.context.screen.areas:
+    if area.type == 'VIEW_3D':
+        for space in area.spaces:
+            if space.type == 'VIEW_3D':
+                space.shading.type = 'MATERIAL'
+                space.shading.use_scene_lights = False
+                space.shading.use_scene_world = False
+        bpy.ops.view3d.view_all({'area': area, 'region': [r for r in area.regions if r.type == 'WINDOW'][0]})
+"
+    ;;
+  help|--help|-h)
+    echo "3dAI — Local Multi-View Image-to-3D Pipeline"
+    echo ""
+    echo "Commands:"
+    echo "  ./lab generate --front f.png [--left l.png] [--back b.png] [--right r.png] --output out.glb"
+    echo "  ./lab normalize <in.glb> [--target-height 1.8]   Normalize pivot, scale & PBR materials"
+    echo "  ./lab view [model.glb]                           Open Three.js interactive preview"
+    echo "  ./lab blender <model.glb>                        Open in Blender with textures loaded"
+    echo "  ./lab mcp                                        Start MCP server (stdio)"
+    echo "  ./lab help                                       Show this help"
+    ;;
+  *)
+    echo "Unknown command: $CMD. Run ./lab help" >&2
+    exit 1
+    ;;
+esac

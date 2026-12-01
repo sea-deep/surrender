@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>3dAI — Game Asset Inspector</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #14171c; color: #e6e8ec; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+    #canvas-wrap { width: 100vw; height: 100vh; }
+    #hud {
+      position: fixed; top: 16px; left: 16px; padding: 14px 16px;
+      background: rgba(20, 23, 28, 0.88); border: 1px solid #2b313b; border-radius: 10px;
+      font-size: 13px; line-height: 1.55; width: 310px; backdrop-filter: blur(10px);
+    }
+    #hud h1 { font-size: 14px; font-weight: 600; margin-bottom: 8px; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row { display: flex; gap: 6px; margin-bottom: 8px; }
+    select, .file-btn {
+      background: #20252e; color: #e6e8ec; border: 1px solid #343b48; border-radius: 6px;
+      padding: 6px 8px; font-size: 12px;
+    }
+    select { flex: 1; min-width: 0; }
+    .file-btn { cursor: pointer; white-space: nowrap; text-align: center; }
+    .file-btn:hover { background: #2c3340; }
+    #file-input { display: none; }
+    #meta { color: #9ea7b6; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }
+    #drop-hint { margin-top: 8px; font-size: 11px; color: #6e7787; }
+    #controls {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 8px 10px;
+      background: rgba(20, 23, 28, 0.88); border: 1px solid #2b313b; border-radius: 10px;
+      backdrop-filter: blur(10px); max-width: calc(100vw - 32px);
+    }
+    button {
+      background: #20252e; color: #e6e8ec; border: 1px solid #343b48; border-radius: 6px;
+      padding: 6px 11px; font-size: 12px; cursor: pointer;
+    }
+    button:hover { background: #2c3340; }
+    button:focus-visible, select:focus-visible, .file-btn:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
+    button.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+    body.dragging #drop-overlay { display: flex; }
+    #drop-overlay {
+      display: none; position: fixed; inset: 16px; border: 2px dashed #60a5fa; border-radius: 12px;
+      background: rgba(20, 23, 28, 0.72); align-items: center; justify-content: center;
+      font-size: 16px; font-weight: 600; color: #e6e8ec; pointer-events: none; z-index: 20;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <main id="canvas-wrap" aria-label="3D model viewport"></main>
+  <aside id="hud">
+    <h1 id="title">3dAI Asset Inspector</h1>
+    <div class="row">
+      <select id="model-select" aria-label="Select model">
+        <option value="/output/troll/troll_ml_opt.glb">Troll — ML-Optimized Unlit Hybrid (12k tris)</option>
+        <option value="/output/frog_knight/frog_knight.glb">Frog Knight (10k tris)</option>
+      </select>
+      <label class="file-btn" tabindex="0" for="file-input">Open GLB</label>
+      <input id="file-input" type="file" accept=".glb,.gltf" />
+    </div>
+    <div id="meta" role="status" aria-live="polite">Loading GLB…</div>
+    <div id="drop-hint">Tip: Drag &amp; drop any .glb file onto the viewport.</div>
+  </aside>
+  <nav id="controls" aria-label="Viewport controls">
+    <button type="button" data-cam="front">Front</button>
+    <button type="button" data-cam="threeQuarter">3/4</button>
+    <button type="button" data-cam="side">Side</button>
+    <button type="button" data-cam="back">Back</button>
+    <button type="button" id="btn-reset">Reset</button>
+    <button type="button" id="btn-grid" class="active">Grid</button>
+    <button type="button" id="btn-wire">Wireframe</button>
+    <button type="button" id="btn-spin" class="active">Auto-Rotate</button>
+  </nav>
+  <div id="drop-overlay">Drop .glb file to preview</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const params = new URLSearchParams(location.search);
+    const modelUrl = params.get('model') || '/output/troll/troll_ml_opt.glb';
+    const sel = document.getElementById('model-select');
+    if ([...sel.options].some((o) => o.value === modelUrl)) sel.value = modelUrl;
+    sel.addEventListener('change', () => {
+      location.search = '?model=' + encodeURIComponent(sel.value);
+    });
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    document.getElementById('canvas-wrap').appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x14171c);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(1.8, 1.3, 2.4);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.9, 0);
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 1.4;
+
+    const grid = new THREE.GridHelper(6, 12, 0x3b4252, 0x242832);
+    const axes = new THREE.AxesHelper(0.6);
+    scene.add(grid);
+    scene.add(axes);
+
+    const key = new THREE.DirectionalLight(0xffffff, 1.8);
+    key.position.set(3, 5, 4);
+    scene.add(key);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+
+    let loadedRoot = null;
+    let wireframe = false;
+    let modelCenter = new THREE.Vector3(0, 0.9, 0);
+    let modelRadius = 1.1;
+    let activeObjectUrl = null;
+    const loader = new GLTFLoader();
+
+    function applyCameraPreset(name) {
+      const d = Math.max(modelRadius * 2.5, 1.2);
+      const y = modelCenter.y;
+      const dirs = {
+        front: [0, y, d],
+        threeQuarter: [d * 0.65, y + d * 0.25, d * 0.78],
+        side: [d, y, 0],
+        back: [0, y, -d],
+      };
+      const pos = dirs[name] || dirs.threeQuarter;
+      camera.position.set(...pos);
+      controls.target.copy(modelCenter);
+      controls.update();
+    }
+
+    function showModel(gltf, label) {
+      if (loadedRoot) scene.remove(loadedRoot);
+      loadedRoot = gltf.scene;
+      scene.add(loadedRoot);
+      document.getElementById('title').textContent = label;
+
+      const box = new THREE.Box3().setFromObject(loadedRoot);
+      const size = box.getSize(new THREE.Vector3());
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      modelCenter = box.getCenter(new THREE.Vector3());
+      modelRadius = Math.max(sphere.radius, 0.25);
+      applyCameraPreset('threeQuarter');
+
+      let tris = 0, verts = 0, hasTex = false;
+      loadedRoot.traverse((o) => {
+        if (o.isMesh) {
+          const g = o.geometry;
+          tris += g.index ? g.index.count / 3 : g.attributes.position.count / 3;
+          verts += g.attributes.position.count;
+          if (o.material) {
+            o.material.wireframe = wireframe;
+            if (o.material.map) hasTex = true;
+          }
+        }
+      });
+
+      document.getElementById('meta').innerHTML =
+        `Triangles: ${Math.round(tris).toLocaleString()}<br>` +
+        `Vertices: ${verts.toLocaleString()}<br>` +
+        `Size (m): ${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)}<br>` +
+        `Min Y: ${box.min.y.toFixed(3)} m<br>` +
+        `Texture: ${hasTex ? 'UV PBR Map' : 'Vertex/None'}`;
+    }
+
+    function loadFromUrl(url, label) {
+      document.getElementById('meta').textContent = 'Loading GLB…';
+      loader.load(
+        url,
+        (gltf) => showModel(gltf, label || url.split('/').pop()),
+        undefined,
+        () => {
+          document.getElementById('meta').textContent =
+            `No model at ${url}. Run ./lab generate or drop a .glb file here.`;
+        }
+      );
+    }
+
+    function loadLocalFile(file) {
+      if (!file) return;
+      if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+      activeObjectUrl = URL.createObjectURL(file);
+      loadFromUrl(activeObjectUrl, file.name);
+    }
+
+    loadFromUrl(modelUrl, modelUrl.split('/').pop());
+
+    document.querySelectorAll('button[data-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => applyCameraPreset(btn.dataset.cam));
+    });
+    document.getElementById('btn-reset').addEventListener('click', () => applyCameraPreset('threeQuarter'));
+    document.getElementById('btn-grid').addEventListener('click', (e) => {
+      const next = !grid.visible;
+      grid.visible = next;
+      axes.visible = next;
+      e.target.classList.toggle('active', next);
+    });
+    document.getElementById('btn-wire').addEventListener('click', (e) => {
+      wireframe = !wireframe;
+      e.target.classList.toggle('active', wireframe);
+      if (loadedRoot) {
+        loadedRoot.traverse((o) => {
+          if (o.isMesh && o.material) o.material.wireframe = wireframe;
+        });
+      }
+    });
+    document.getElementById('btn-spin').addEventListener('click', (e) => {
+      controls.autoRotate = !controls.autoRotate;
+      e.target.classList.toggle('active', controls.autoRotate);
+    });
+    document.getElementById('file-input').addEventListener('change', (e) => loadLocalFile(e.target.files[0]));
+
+    window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+    window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      document.body.classList.remove('dragging');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) loadLocalFile(file);
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    (function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>
